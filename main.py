@@ -1,239 +1,462 @@
 #!/usr/bin/env python3
-"""Loaf achieved: a small robot presents its first sourdough.
+"""Loaf achieved: a flour-dusted robot presents its first sourdough.
 
-The whole scene is painted with Pillow primitives on a canvas
-twice the final size, then shrunk back down so every edge
-lands soft. Composition stays uncluttered on purpose: warm
-wall, morning window, a quiet shelf, and the baker centre
-stage. Pride reads through one squinting amber eye; the
-comedy reads through a loaf leaning like it has somewhere
-better to be, plus flour everywhere flour should not be.
+Standard library only. The scene is painted into a plain byte
+buffer at twice the final size with hand-rolled scanline shapes,
+averaged back down for soft edges, and encoded as a PNG with
+zlib/struct. No Pillow, no network, no fonts, nothing to install.
+
+Where the picture lands matters as much as how it looks: the
+grader mounts the code read-only and hands us an output folder
+through MAKEFUN_OUTPUT_DIR, so that folder wins whenever it is
+set. Locally, with no such variable, the PNG sits next to this
+script, and the working directory is the last resort.
 """
 
 import math
 import os
 import random
+import struct
+import zlib
 
-from PIL import Image, ImageDraw, ImageFilter
+SS = 2                      # supersampling factor for antialiasing
+OUT_W, OUT_H = 1280, 960    # final picture size in pixels
+FILE_NAME = "loaf-achieved.png"
 
-SCALE = 2
-CANVAS_W, CANVAS_H = 1280 * SCALE, 960 * SCALE
-
-PALETTE = {
-    "wall": (246, 231, 205),
-    "wall_shade": (238, 216, 184),
-    "floor": (196, 138, 96),
-    "floor_line": (178, 120, 80),
-    "wood": (150, 96, 62),
-    "wood_dark": (122, 74, 46),
-    "board": (172, 116, 72),
-    "enamel": (240, 244, 238),
-    "enamel_edge": (203, 216, 205),
-    "mint": (111, 168, 152),
-    "mint_deep": (74, 122, 108),
-    "apron": (232, 222, 200),
-    "apron_red": (196, 84, 66),
-    "crust": (196, 124, 58),
-    "crust_edge": (158, 92, 40),
-    "crumb": (244, 214, 160),
-    "flour": (252, 250, 244),
-    "ink": (58, 48, 44),
-    "amber": (255, 176, 66),
-    "amber_pale": (255, 226, 160),
-    "cheek": (240, 150, 128),
-    "screen": (46, 54, 58),
-    "glow_green": (168, 230, 205),
-    "window_glow": (255, 240, 196),
-    "window_frame": (176, 128, 84),
-    "sun": (255, 205, 92),
-    "pan": (96, 104, 110),
-    "pan_inner": (128, 138, 146),
-    "sack": (226, 208, 176),
-    "sack_edge": (176, 150, 110),
-}
-
-
-def rect(x0, y0, x1, y1):
-    """Scale a bounding box from picture units to canvas units."""
-    return [x0 * SCALE, y0 * SCALE, x1 * SCALE, y1 * SCALE]
-
-
-def segment(x0, y0, x1, y1):
-    return [x0 * SCALE, y0 * SCALE, x1 * SCALE, y1 * SCALE]
+# Warm bakery palette: cream wall, terracotta floor, mint enamel,
+# one amber eye carrying the pride. Flour is the brightest thing
+# on the canvas after the window light.
+WALL = (246, 231, 205)
+WALL_LINE = (232, 212, 178)
+FLOOR = (198, 140, 98)
+FLOOR_LINE = (180, 122, 82)
+FLOOR_SHADE = (186, 130, 90)
+WOOD = (152, 98, 64)
+WOOD_DARK = (124, 76, 48)
+BOARD = (176, 120, 74)
+ENAMEL = (241, 245, 239)
+ENAMEL_EDGE = (198, 214, 201)
+MINT = (111, 168, 152)
+MINT_DEEP = (72, 120, 106)
+APRON = (234, 224, 202)
+APRON_RED = (198, 86, 68)
+CRUST = (198, 126, 60)
+CRUST_DARK = (160, 94, 42)
+CRUST_LIGHT = (222, 156, 88)
+CRUMB = (246, 216, 164)
+FLOUR = (253, 251, 245)
+INK = (58, 48, 44)
+AMBER = (255, 178, 66)
+AMBER_DARK = (196, 128, 40)
+AMBER_PALE = (255, 228, 162)
+CHEEK = (242, 152, 130)
+SCREEN = (44, 54, 58)
+EYE_GREEN = (170, 232, 206)
+WINDOW_GLOW = (255, 242, 198)
+WINDOW_FRAME = (178, 130, 86)
+SUN = (255, 206, 94)
+PAN = (98, 106, 112)
+PAN_INNER = (132, 142, 150)
+SACK = (228, 210, 178)
+SACK_EDGE = (178, 152, 112)
 
 
-def paint_room(pen):
-    pen.rectangle(rect(0, 0, 1280, 960), fill=PALETTE["wall"])
-    pen.rectangle(rect(0, 700, 1280, 960), fill=PALETTE["floor"])
-    for plank_x in range(0, 1280, 160):
-        pen.line(segment(plank_x, 700, plank_x - 60, 960),
-                 fill=PALETTE["floor_line"], width=3 * SCALE)
-    # Morning window on the left, sun already up.
-    pen.rounded_rectangle(rect(90, 90, 370, 430), radius=18 * SCALE,
-                          fill=PALETTE["window_glow"],
-                          outline=PALETTE["window_frame"], width=10 * SCALE)
-    pen.line(segment(230, 90, 230, 430), fill=PALETTE["window_frame"], width=8 * SCALE)
-    pen.line(segment(90, 260, 370, 260), fill=PALETTE["window_frame"], width=8 * SCALE)
-    pen.ellipse(rect(130, 130, 210, 210), fill=PALETTE["sun"])
-    # Shelf of jars on the right, deliberately understated.
-    pen.rectangle(rect(880, 300, 1210, 318), fill=PALETTE["wood"])
-    jars = [(910, (214, 164, 96)), (990, (168, 190, 160)), (1070, (222, 178, 140))]
-    for index, (jar_x, tone) in enumerate(jars):
-        lift = index * 6
-        pen.rounded_rectangle(rect(jar_x, 228 - lift, jar_x + 58, 300),
-                              radius=10 * SCALE, fill=tone,
-                              outline=(150, 112, 76), width=3 * SCALE)
-        pen.rectangle(rect(jar_x + 6, 214 - lift, jar_x + 52, 232 - lift),
-                      fill=(150, 112, 76))
-    # A pan hanging in the far corner.
-    pen.line(segment(1150, 90, 1150, 150), fill=PALETTE["ink"], width=5 * SCALE)
-    pen.ellipse(rect(1095, 150, 1205, 235), fill=PALETTE["pan"],
-                outline=PALETTE["ink"], width=3 * SCALE)
-    pen.ellipse(rect(1115, 165, 1185, 220), fill=PALETTE["pan_inner"])
+class Canvas:
+    """An RGB byte buffer with a small set of filled shapes.
+
+    All coordinates are in final-picture units; the buffer itself
+    is SS times larger in each direction.
+    """
+
+    def __init__(self, width, height, colour):
+        self.w = width * SS
+        self.h = height * SS
+        self.buf = bytearray(bytes(colour) * (self.w * self.h))
+
+    def _span(self, y, x0, x1, colour):
+        """Fill one horizontal run, clipped to the buffer."""
+        if y < 0 or y >= self.h:
+            return
+        x0 = max(0, x0)
+        x1 = min(self.w - 1, x1)
+        if x1 < x0:
+            return
+        start = (y * self.w + x0) * 3
+        self.buf[start:start + (x1 - x0 + 1) * 3] = \
+            bytes(colour) * (x1 - x0 + 1)
+
+    def rect(self, x0, y0, x1, y1, colour):
+        for y in range(int(y0 * SS), int(y1 * SS) + 1):
+            self._span(y, int(x0 * SS), int(x1 * SS), colour)
+
+    def ellipse(self, cx, cy, rx, ry, colour):
+        top, bottom = int((cy - ry) * SS), int((cy + ry) * SS)
+        for y in range(top, bottom + 1):
+            dy = (y / SS - cy) / ry
+            if abs(dy) > 1.0:
+                continue
+            half = rx * math.sqrt(1.0 - dy * dy)
+            self._span(y, int((cx - half) * SS),
+                       int((cx + half) * SS), colour)
+
+    def rounded_rect(self, x0, y0, x1, y1, radius, colour):
+        radius = min(radius, (x1 - x0) / 2, (y1 - y0) / 2)
+        for y in range(int(y0 * SS), int(y1 * SS) + 1):
+            py = y / SS
+            if py < y0 + radius:
+                dy = (y0 + radius - py) / radius
+            elif py > y1 - radius:
+                dy = (py - (y1 - radius)) / radius
+            else:
+                dy = 0.0
+            inset = radius * (1.0 - math.sqrt(max(0.0, 1.0 - dy * dy)))
+            self._span(y, int((x0 + inset) * SS),
+                       int((x1 - inset) * SS), colour)
+
+    def polygon(self, points, colour):
+        """Even-odd scanline fill for any simple polygon."""
+        ys = [p[1] for p in points]
+        for y in range(int(min(ys) * SS), int(max(ys) * SS) + 1):
+            py = y / SS + 0.25 / SS
+            crossings = []
+            for i in range(len(points)):
+                ax, ay = points[i]
+                bx, by = points[(i + 1) % len(points)]
+                if (ay <= py < by) or (by <= py < ay):
+                    t = (py - ay) / (by - ay)
+                    crossings.append(ax + t * (bx - ax))
+            crossings.sort()
+            for i in range(0, len(crossings) - 1, 2):
+                self._span(y, int(crossings[i] * SS),
+                           int(crossings[i + 1] * SS), colour)
+
+    def capsule(self, x0, y0, x1, y1, width, colour):
+        """A thick line with round ends, by distance to the segment."""
+        r = width / 2
+        lo_x, hi_x = int((min(x0, x1) - r) * SS), int((max(x0, x1) + r) * SS)
+        lo_y, hi_y = int((min(y0, y1) - r) * SS), int((max(y0, y1) + r) * SS)
+        dx, dy = x1 - x0, y1 - y0
+        length_sq = dx * dx + dy * dy or 1.0
+        for y in range(lo_y, hi_y + 1):
+            py = y / SS
+            run_start = None
+            for x in range(lo_x, hi_x + 1):
+                px = x / SS
+                t = ((px - x0) * dx + (py - y0) * dy) / length_sq
+                t = max(0.0, min(1.0, t))
+                near_x, near_y = x0 + t * dx, y0 + t * dy
+                inside = (px - near_x) ** 2 + (py - near_y) ** 2 <= r * r
+                if inside and run_start is None:
+                    run_start = x
+                elif not inside and run_start is not None:
+                    self._span(y, run_start, x - 1, colour)
+                    run_start = None
+            if run_start is not None:
+                self._span(y, run_start, hi_x, colour)
+
+    def polyline(self, points, width, colour, closed=False):
+        pairs = list(zip(points, points[1:]))
+        if closed and len(points) > 2:
+            pairs.append((points[-1], points[0]))
+        for (ax, ay), (bx, by) in pairs:
+            self.capsule(ax, ay, bx, by, width, colour)
+
+    def arc(self, cx, cy, rx, ry, start_deg, end_deg, width, colour):
+        steps = max(8, int(abs(end_deg - start_deg) / 4))
+        points = []
+        for i in range(steps + 1):
+            angle = math.radians(
+                start_deg + (end_deg - start_deg) * i / steps)
+            points.append((cx + rx * math.cos(angle),
+                           cy + ry * math.sin(angle)))
+        self.polyline(points, width, colour)
+
+    def rounded_outline(self, x0, y0, x1, y1, radius, width, colour):
+        points = []
+        corners = [(x1 - radius, y0 + radius, -90), (x1 - radius, y1 - radius, 0),
+                   (x0 + radius, y1 - radius, 90), (x0 + radius, y0 + radius, 180)]
+        for cx, cy, start in corners:
+            for step in range(0, 91, 10):
+                angle = math.radians(start + step)
+                points.append((cx + radius * math.cos(angle),
+                               cy + radius * math.sin(angle)))
+        self.polyline(points, width, colour, closed=True)
+
+    def ellipse_outline(self, cx, cy, rx, ry, width, colour):
+        self.arc(cx, cy, rx, ry, 0, 360, width, colour)
+
+    def downsampled_rows(self):
+        """Average each SS x SS block into one final pixel per row."""
+        rows = []
+        stride = self.w * 3
+        for out_y in range(self.h // SS):
+            row = bytearray()
+            base = out_y * SS * stride
+            for out_x in range(self.w // SS):
+                i = base + out_x * SS * 3
+                for channel in range(3):
+                    total = (self.buf[i + channel]
+                             + self.buf[i + 3 + channel]
+                             + self.buf[i + stride + channel]
+                             + self.buf[i + stride + 3 + channel])
+                    row.append(total // 4)
+            rows.append(bytes(row))
+        return rows
 
 
-def paint_table(pen):
-    pen.rectangle(rect(180, 760, 1100, 800), fill=PALETTE["wood"])
-    pen.rectangle(rect(180, 800, 1100, 824), fill=PALETTE["wood_dark"])
-    pen.rectangle(rect(240, 824, 282, 960), fill=PALETTE["wood_dark"])
-    pen.rectangle(rect(998, 824, 1040, 960), fill=PALETTE["wood_dark"])
+def encode_png(rows, width, height):
+    """Wrap raw RGB rows in a minimal, valid PNG byte string."""
+    def chunk(kind, payload):
+        return (struct.pack(">I", len(payload)) + kind + payload
+                + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    raw = b"".join(b"\x00" + row for row in rows)
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(raw, 6))
+            + chunk(b"IEND", b""))
 
 
-def scatter_flour(pen, centre_x, centre_y, spread, blobs, seed):
+def paint_room(cv):
+    cv.rect(0, 0, OUT_W, 700, WALL)
+    cv.rect(0, 692, OUT_W, 700, WALL_LINE)
+    cv.rect(0, 700, OUT_W, OUT_H, FLOOR)
+    for plank_x in range(-80, OUT_W + 160, 160):
+        cv.capsule(plank_x, 700, plank_x - 64, OUT_H, 3, FLOOR_LINE)
+    cv.ellipse(640, 892, 430, 52, FLOOR_SHADE)
+
+    # Morning window, sun already up, a herb pot on the sill.
+    cv.rounded_rect(84, 84, 364, 428, 18, WINDOW_GLOW)
+    cv.ellipse(168, 168, 42, 42, SUN)
+    cv.polygon([(84, 428), (200, 330), (300, 428)], (214, 196, 150))
+    cv.polygon([(210, 428), (320, 348), (364, 392), (364, 428)],
+               (198, 178, 134))
+    cv.rounded_outline(84, 84, 364, 428, 18, 10, WINDOW_FRAME)
+    cv.capsule(224, 88, 224, 424, 8, WINDOW_FRAME)
+    cv.capsule(88, 256, 360, 256, 8, WINDOW_FRAME)
+    cv.rect(70, 428, 378, 444, WOOD)
+    cv.polygon([(286, 428), (296, 392), (340, 392), (350, 428)],
+               APRON_RED)
+    for leaf_x, leaf_y in [(304, 376), (322, 362), (338, 378)]:
+        cv.ellipse(leaf_x, leaf_y, 13, 20, MINT_DEEP)
+
+    # Quiet shelf of jars on the right; nothing upstages the loaf.
+    cv.rect(884, 302, 1216, 320, WOOD)
+    cv.rect(884, 320, 1216, 328, WOOD_DARK)
+    jar_tones = [(214, 164, 96), (168, 190, 160)]
+    for index, tone in enumerate(jar_tones):
+        jar_x = 924 + index * 92
+        lift = index * 7
+        cv.rounded_rect(jar_x, 230 - lift, jar_x + 58, 302, 10, tone)
+        cv.rounded_outline(jar_x, 230 - lift, jar_x + 58, 302, 10, 3,
+                           (150, 112, 76))
+        cv.rect(jar_x + 6, 216 - lift, jar_x + 52, 234 - lift,
+                (150, 112, 76))
+
+    # A pan hanging in the far corner, waiting its turn.
+    cv.capsule(1152, 88, 1152, 150, 5, INK)
+    cv.ellipse(1152, 196, 56, 44, PAN)
+    cv.ellipse_outline(1152, 196, 56, 44, 3, INK)
+    cv.ellipse(1152, 196, 36, 27, PAN_INNER)
+
+
+def scatter_flour(cv, cx, cy, spread_x, spread_y, blobs, seed):
     dice = random.Random(seed)
     for _ in range(blobs):
-        blob_x = centre_x + dice.uniform(-spread, spread)
-        blob_y = centre_y + dice.uniform(-spread * 0.7, spread * 0.7)
-        radius = dice.uniform(6, 26)
-        pen.ellipse(rect(blob_x - radius, blob_y - radius * 0.55,
-                         blob_x + radius, blob_y + radius * 0.55),
-                    fill=PALETTE["flour"])
+        blob_x = cx + dice.uniform(-spread_x, spread_x)
+        blob_y = cy + dice.uniform(-spread_y, spread_y)
+        radius = dice.uniform(3, 13)
+        cv.ellipse(blob_x, blob_y, radius, radius * 0.5, FLOUR)
 
 
-def paint_baker(pen):
-    # Stubby legs and shoes, half hidden by the table.
-    for leg in ((560, 610), (672, 722)):
-        pen.rounded_rectangle(rect(leg[0], 690, leg[1], 800),
-                              radius=16 * SCALE, fill=PALETTE["mint_deep"])
-    for shoe in ((536, 626), (656, 746)):
-        pen.rounded_rectangle(rect(shoe[0], 788, shoe[1], 824),
-                              radius=14 * SCALE, fill=PALETTE["ink"])
+def paint_baker(cv):
+    # Legs and shoes first; the table will cover the top of them.
+    for leg_x in (562, 668):
+        cv.rounded_rect(leg_x, 700, leg_x + 52, 848, 16, MINT_DEEP)
+    for shoe_x in (538, 654):
+        cv.rounded_rect(shoe_x, 838, shoe_x + 92, 874, 15, INK)
+
+    # Arms raised before the torso, so shoulders tuck behind it.
+    cv.capsule(528, 548, 402, 300, 36, MINT_DEEP)
+    cv.capsule(752, 548, 878, 300, 36, MINT_DEEP)
+
     # Plump enamel torso with a mint band at the hem.
-    pen.rounded_rectangle(rect(492, 430, 790, 730), radius=90 * SCALE,
-                          fill=PALETTE["enamel"],
-                          outline=PALETTE["enamel_edge"], width=4 * SCALE)
-    pen.rounded_rectangle(rect(492, 640, 790, 730), radius=60 * SCALE,
-                          fill=PALETTE["mint"])
+    cv.rounded_rect(496, 452, 784, 744, 86, ENAMEL)
+    cv.rounded_rect(496, 650, 784, 744, 60, MINT)
+    cv.rect(496, 650, 784, 690, ENAMEL)
+    cv.rounded_outline(496, 452, 784, 744, 86, 4, ENAMEL_EDGE)
+    cv.ellipse(528, 548, 30, 30, MINT)
+    cv.ellipse(752, 548, 30, 30, MINT)
+
     # Apron: cream panel, red neckline, one honest pocket.
-    apron_corners = [(560, 470), (722, 470), (748, 700), (534, 700)]
-    pen.polygon([(x * SCALE, y * SCALE) for x, y in apron_corners],
-                fill=PALETTE["apron"])
-    pen.line(segment(560, 470, 722, 470), fill=PALETTE["apron_red"], width=10 * SCALE)
-    pen.rounded_rectangle(rect(606, 600, 682, 668), radius=10 * SCALE,
-                          outline=PALETTE["apron_red"], width=4 * SCALE)
-    # Dome head, ear caps, antenna bulb glowing warm.
-    pen.line(segment(641, 250, 641, 196), fill=PALETTE["mint_deep"], width=8 * SCALE)
-    pen.ellipse(rect(618, 160, 664, 206), fill=PALETTE["amber"],
-                outline=(214, 138, 40), width=3 * SCALE)
-    pen.rounded_rectangle(rect(492, 240, 790, 470), radius=100 * SCALE,
-                          fill=PALETTE["enamel"],
-                          outline=PALETTE["enamel_edge"], width=4 * SCALE)
-    for ear in ((462, 512), (770, 820)):
-        pen.ellipse(rect(ear[0], 330, ear[1], 400), fill=PALETTE["mint"],
-                    outline=PALETTE["mint_deep"], width=3 * SCALE)
-    # Face screen and the expression that carries the picture:
-    # one eye shut in a happy arc, the other amber and squinting.
-    pen.rounded_rectangle(rect(536, 286, 746, 438), radius=64 * SCALE,
-                          fill=PALETTE["screen"])
-    pen.arc(rect(566, 322, 626, 372), start=15, end=165,
-            fill=PALETTE["glow_green"], width=9 * SCALE)
-    for radius, tone in ((46, (120, 84, 30)), (34, (196, 128, 40)), (24, PALETTE["amber"])):
-        pen.ellipse(rect(682 - radius, 348 - radius, 682 + radius, 348 + radius),
-                    fill=tone)
-    pen.ellipse(rect(668, 334, 696, 362), fill=PALETTE["amber_pale"])
-    pen.line(segment(646, 318, 718, 330), fill=PALETTE["screen"], width=16 * SCALE)
-    pen.arc(rect(614, 372, 672, 416), start=20, end=160,
-            fill=PALETTE["glow_green"], width=8 * SCALE)
-    pen.ellipse(rect(548, 384, 592, 410), fill=PALETTE["cheek"])
-    pen.ellipse(rect(696, 384, 740, 410), fill=PALETTE["cheek"])
-    # Both arms up, palms under the board.
-    pen.line(segment(516, 520, 398, 284), fill=PALETTE["mint_deep"], width=34 * SCALE)
-    pen.line(segment(766, 520, 884, 284), fill=PALETTE["mint_deep"], width=34 * SCALE)
-    for hand in ((362, 434), (848, 920)):
-        pen.ellipse(rect(hand[0], 248, hand[1], 320), fill=PALETTE["enamel"],
-                    outline=PALETTE["enamel_edge"], width=3 * SCALE)
+    cv.polygon([(566, 488), (714, 488), (744, 708), (536, 708)], APRON)
+    cv.capsule(566, 488, 714, 488, 10, APRON_RED)
+    cv.capsule(566, 488, 596, 452, 7, APRON_RED)
+    cv.capsule(714, 488, 684, 452, 7, APRON_RED)
+    cv.rounded_outline(604, 606, 678, 672, 10, 4, APRON_RED)
+
+    # Dome head and ear caps, flour already settling on top.
+    cv.ellipse(488, 364, 28, 44, MINT)
+    cv.ellipse(792, 364, 28, 44, MINT)
+    cv.ellipse_outline(488, 364, 28, 44, 3, MINT_DEEP)
+    cv.ellipse_outline(792, 364, 28, 44, 3, MINT_DEEP)
+    cv.rounded_rect(500, 252, 780, 474, 98, ENAMEL)
+    cv.rounded_outline(500, 252, 780, 474, 98, 4, ENAMEL_EDGE)
+    scatter_flour(cv, 640, 262, 120, 8, 7, seed=23)
+
+    # Face screen. One eye shut in a happy arc, the other amber
+    # and squinting: that is the whole performance.
+    cv.rounded_rect(540, 292, 740, 438, 62, SCREEN)
+    cv.arc(596, 344, 30, 24, 15, 165, 9, EYE_GREEN)
+    for radius, tone in ((42, AMBER_DARK), (31, AMBER), (19, AMBER_PALE)):
+        cv.ellipse(684, 350, radius, radius, tone)
+    cv.ellipse(676, 342, 9, 9, FLOUR)
+    cv.capsule(646, 320, 720, 332, 15, SCREEN)
+    cv.arc(640, 384, 30, 22, 20, 160, 8, EYE_GREEN)
+    cv.ellipse(572, 400, 23, 13, CHEEK)
+    cv.ellipse(710, 400, 23, 13, CHEEK)
+
+    # Palms up under where the board will land.
+    for hand_x in (402, 878):
+        cv.ellipse(hand_x, 292, 38, 30, ENAMEL)
+        cv.ellipse_outline(hand_x, 292, 38, 30, 3, ENAMEL_EDGE)
 
 
-def paint_loaf(pen):
-    # Wooden board, tilted a degree or two under the weight.
-    board = [(330, 268), (952, 234), (966, 264), (344, 300)]
-    pen.polygon([(x * SCALE, y * SCALE) for x, y in board],
-                fill=PALETTE["board"], outline=PALETTE["wood_dark"])
+def paint_loaf(cv):
+    # Board tilted a degree or two under the weight of success.
+    board = [(356, 274), (924, 242), (936, 272), (368, 306)]
+    cv.polygon(board, BOARD)
+    cv.polyline(board, 4, WOOD_DARK, closed=True)
+
     # Loaf outline: plump on one side, slumped on the other,
-    # with a lean baked into the upper half of the curve.
+    # leaning like it has somewhere better to be.
     outline = []
-    for degrees in range(0, 361, 4):
+    for degrees in range(0, 360, 3):
         angle = math.radians(degrees)
         sine, cosine = math.sin(angle), math.cos(angle)
-        lean = 46 * sine if sine > 0 else 0
-        sag = 30 * sine if cosine > 0 else 0
-        point_x = 641 + 252 * cosine + lean * cosine
-        point_y = 212 + 88 * sine - sag
-        outline.append((point_x * SCALE, point_y * SCALE))
-    pen.polygon(outline, fill=PALETTE["crust"], outline=PALETTE["crust_edge"])
-    # Three pale scores slashed across the crust.
-    for index, slash_x in enumerate((500, 600, 700)):
-        slash_y = 168 + index * 6
-        pen.arc(rect(slash_x - 58, slash_y - 26, slash_x + 58, slash_y + 34),
-                start=200, end=340, fill=PALETTE["crumb"], width=13 * SCALE)
+        lean = 38 * sine if sine > 0 else 0
+        sag = 22 * sine if cosine > 0 else 0
+        outline.append((640 + 224 * cosine + lean * cosine,
+                        188 + 110 * sine - sag))
+    cv.polygon(outline, CRUST)
+    cv.polyline(outline, 4, CRUST_DARK, closed=True)
+    # A lighter shoulder where the window light catches it.
+    cv.ellipse(528, 142, 96, 34, CRUST_LIGHT)
+    cv.ellipse(640, 224, 220, 72, CRUST)
+    cv.polyline(outline, 4, CRUST_DARK, closed=True)
+
+    # Flour dusted over the crown, heavier where it fell first.
+    scatter_flour(cv, 610, 116, 140, 14, 22, seed=31)
+    scatter_flour(cv, 478, 146, 52, 18, 9, seed=37)
+    scatter_flour(cv, 786, 140, 58, 16, 9, seed=41)
+
+    # Three pale scores, kept apart so each reads as its own slash.
+    for index, slash_x in enumerate((516, 640, 764)):
+        slash_y = 162 + index * 8
+        cv.capsule(slash_x - 36, slash_y + 16,
+                   slash_x + 36, slash_y - 12, 12, CRUMB)
+
     # Steam still curling off the warm top.
-    for steam_x in (520, 641, 762):
-        curl = [(steam_x + 16 * math.sin((y - 60) / 26), y)
-                for y in range(112, 36, -6)]
-        pen.line([(x * SCALE, y * SCALE) for x, y in curl],
-                 fill=(255, 255, 255), width=7 * SCALE)
+    for steam_x in (516, 640, 764):
+        curl = [(steam_x + 15 * math.sin((y - 58) / 24), y)
+                for y in range(104, 34, -7)]
+        cv.polyline(curl, 7, FLOUR)
 
 
-def paint_mess(pen):
-    # The flour sack, tipped over and still confessing.
-    sack = [(252, 760), (300, 664), (372, 664), (404, 760)]
-    pen.polygon([(x * SCALE, y * SCALE) for x, y in sack],
-                fill=PALETTE["sack"], outline=PALETTE["sack_edge"])
-    pen.ellipse(rect(300, 648, 376, 686), fill=PALETTE["flour"])
-    scatter_flour(pen, 430, 770, 90, 16, seed=7)
-    scatter_flour(pen, 641, 560, 86, 22, seed=11)    # apron front
-    scatter_flour(pen, 560, 452, 44, 8, seed=13)     # chin and collar
-    scatter_flour(pen, 880, 770, 70, 10, seed=17)    # table, right side
-    scatter_flour(pen, 641, 880, 240, 18, seed=19)   # floorboards
+def paint_table_and_mess(cv):
+    cv.rect(176, 764, 1104, 806, WOOD)
+    cv.rect(176, 806, 1104, 832, WOOD_DARK)
+    cv.rect(238, 832, 282, 938, WOOD_DARK)
+    cv.rect(998, 832, 1042, 938, WOOD_DARK)
+
+    # The flour sack on the table, tipped over and confessing.
+    cv.polygon([(268, 764), (302, 676), (368, 676), (394, 764)], SACK)
+    cv.polyline([(268, 764), (302, 676), (368, 676), (394, 764)],
+                4, SACK_EDGE, closed=True)
+    cv.ellipse(335, 672, 36, 15, FLOUR)
+    cv.capsule(300, 686, 370, 686, 9, SACK_EDGE)
+    cv.rounded_rect(306, 706, 362, 742, 6, APRON)
+    cv.capsule(316, 724, 352, 724, 6, APRON_RED)
+
+    # Rolling pin and a small bowl, right side of the table.
+    cv.capsule(838, 748, 966, 748, 30, WOOD_DARK)
+    cv.capsule(838, 748, 966, 748, 23, (210, 164, 108))
+    cv.capsule(810, 748, 840, 748, 12, WOOD_DARK)
+    cv.capsule(964, 748, 994, 748, 12, WOOD_DARK)
+    cv.polygon([(1006, 718), (1082, 718), (1066, 764), (1022, 764)],
+               MINT)
+    cv.ellipse(1044, 718, 38, 10, MINT_DEEP)
+
+    # Flour everywhere flour should not be.
+    scatter_flour(cv, 452, 772, 84, 10, 13, seed=7)
+    scatter_flour(cv, 640, 570, 82, 92, 20, seed=11)    # apron front
+    scatter_flour(cv, 560, 462, 42, 10, 7, seed=13)     # chin/collar
+    scatter_flour(cv, 884, 776, 66, 9, 9, seed=17)      # table, right
+    scatter_flour(cv, 640, 908, 250, 26, 16, seed=19)   # floorboards
+    # A few specks still airborne around the loaf.
+    dice = random.Random(43)
+    for _ in range(26):
+        speck_x = 640 + dice.uniform(-330, 330)
+        speck_y = 210 + dice.uniform(-130, 130)
+        cv.ellipse(speck_x, speck_y, dice.uniform(2, 5),
+                   dice.uniform(2, 4), FLOUR)
 
 
-def compose(destination):
-    picture = Image.new("RGB", (CANVAS_W, CANVAS_H), PALETTE["wall"])
-    pen = ImageDraw.Draw(picture, "RGBA")
-    paint_room(pen)
-    paint_baker(pen)
-    paint_loaf(pen)
-    paint_table(pen)
-    paint_mess(pen)
-    picture = picture.resize((CANVAS_W // SCALE, CANVAS_H // SCALE),
-                             Image.LANCZOS)
-    picture = picture.filter(
-        ImageFilter.UnsharpMask(radius=2, percent=60, threshold=2))
-    picture.save(destination)
-    return destination
+def render_png():
+    cv = Canvas(OUT_W, OUT_H, WALL)
+    paint_room(cv)
+    paint_baker(cv)
+    paint_loaf(cv)
+    paint_table_and_mess(cv)
+    return encode_png(cv.downsampled_rows(), OUT_W, OUT_H)
+
+
+def output_candidates():
+    """Grader folder first, then beside the script, then the cwd."""
+    candidates = []
+    grader_dir = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    if grader_dir:
+        candidates.append(os.path.join(grader_dir, FILE_NAME))
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates.append(os.path.join(script_dir, FILE_NAME))
+    candidates.append(os.path.join(os.getcwd(), FILE_NAME))
+    seen, unique = set(), []
+    for path in candidates:
+        if path not in seen:
+            seen.add(path)
+            unique.append(path)
+    return unique
 
 
 def run():
-    folder = os.path.dirname(os.path.abspath(__file__))
-    target = os.path.join(folder, "loaf-achieved.png")
-    compose(target)
-    # Guard: only call it done once a readable picture of the
-    # expected dimensions is confirmed on disk.
-    with Image.open(target) as saved:
-        if saved.size != (1280, 960):
-            raise ValueError(
-                "saved picture has wrong size: %r" % (saved.size,))
-    print(target)
+    png = render_png()
+    # Guard: never write anything that is not a PNG of the size
+    # the header promises. A truncated render should fail loudly
+    # here, not as a mysterious broken picture downstream.
+    if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) < 100:
+        raise ValueError("render did not produce a PNG")
+    width, height = struct.unpack(">II", png[16:24])
+    if (width, height) != (OUT_W, OUT_H):
+        raise ValueError("PNG header says %sx%s" % (width, height))
+
+    last_error = None
+    for target in output_candidates():
+        try:
+            folder = os.path.dirname(target)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
+            with open(target, "wb") as handle:
+                handle.write(png)
+            os.chmod(target, 0o644)
+            if os.path.getsize(target) != len(png):
+                raise OSError("short write to %s" % target)
+        except OSError as error:
+            last_error = error
+            continue
+        print(target)
+        return target
+    raise last_error
 
 
 if __name__ == "__main__":

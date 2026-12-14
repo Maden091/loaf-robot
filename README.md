@@ -1,53 +1,46 @@
-[![make.fun · u-bryanphan-loaf-achieved-a-flour-dusted-robot-s-fd7d35c7](https://make.fun/badge/u-bryanphan-loaf-achieved-a-flour-dusted-robot-s-fd7d35c7.svg)](https://make.fun/bounty/u-bryanphan-loaf-achieved-a-flour-dusted-robot-s-fd7d35c7?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-loaf-achieved-a-flour-dusted-robot-s-fd7d35c7)
-[![rank](https://make.fun/badge/u-bryanphan-loaf-achieved-a-flour-dusted-robot-s-fd7d35c7/Maden091/loaf-robot/rank.svg)](https://make.fun/bounty/u-bryanphan-loaf-achieved-a-flour-dusted-robot-s-fd7d35c7/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-loaf-achieved-a-flour-dusted-robot-s-fd7d35c7)
-[![reward](https://make.fun/badge/u-bryanphan-loaf-achieved-a-flour-dusted-robot-s-fd7d35c7/Maden091/loaf-robot/reward.svg)](https://make.fun/bounty/u-bryanphan-loaf-achieved-a-flour-dusted-robot-s-fd7d35c7?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-loaf-achieved-a-flour-dusted-robot-s-fd7d35c7)
+# Loaf Achieved
 
-# loaf-robot
+A small mint-enamel robot, flour on its apron, its chin and most
+of the floor, holds its first sourdough overhead like a trophy.
+One eye is shut in a happy arc; the other is amber and squinting
+with pride. The loaf leans. The steam is still curling. Nobody
+in this kitchen is going to mention the flour sack.
 
-One small kitchen robot. One first sourdough, held overhead
-on a wooden board like a trophy. Flour on the apron, flour
-on the chin, flour on the floorboards. The loaf leans hard
-to one side, clearly considering an escape, and the baker
-could not be prouder. That is the entire joke, and it lands
-in a single glance.
+## What it does
 
-## What you are looking at
+Running the program paints the whole scene in code and writes a
+1280×960 PNG named `loaf-achieved.png`.
 
-`loaf-achieved.png`, 1280 by 960, painted start to finish
-in code with Pillow. Behind the hero: a warm cream wall, a
-morning window with the sun already up, a shelf of three
-quiet jars, a pan hanging in the corner, and a flour sack
-tipped over on the table still spilling its evidence.
+- **Standard library only.** No Pillow, no packages to install,
+  no network, no fonts, no image assets. Shapes are scanline
+  fills into a plain byte buffer; the PNG is encoded directly
+  with `zlib` and `struct`.
+- **Antialiased by supersampling.** The scene is painted at
+  twice the final size and averaged back down, so edges land
+  soft without any graphics library.
+- **Grader-safe output.** When `MAKEFUN_OUTPUT_DIR` is set, the
+  PNG is written there (the code folder may be read-only).
+  Otherwise it lands next to `main.py`, with the working
+  directory as a last resort. The file is chmodded `0644`.
+- **Deterministic.** Every flour speck comes from a seeded
+  random generator, so each run produces the identical picture.
 
-The robot wears a cream apron with red trim and one honest
-pocket. Its face is a dark screen holding two expressions
-at once: the left eye closed in a happy arc, the right eye
-a glowing amber disc narrowed into a proud squint under a
-lid of flour. Steam curls off three pale scores slashed
-across the crust while the loaf slumps sideways on its
-board.
-
-## Making it again
+## Run it
 
 ```sh
 python3 main.py
+# or, the way a grader would:
+MAKEFUN_OUTPUT_DIR=/output python3 -P -s main.py
 ```
 
-The scene is drawn on a canvas twice the final size and
-shrunk back down, which keeps every edge soft without any
-hand-tuned antialiasing. A final guard reopens the saved
-file and refuses to finish unless the picture on disk is
-exactly 1280 by 960. Pillow is the only dependency; there
-are no image assets, fonts, or downloads involved.
+Either way it prints the path of the PNG it wrote and exits 0.
 
-## Layout of the code
+## The scene
 
-`main.py` keeps the whole palette in one dictionary, then
-paints in story order: room, baker, loaf, table, and the
-flour mess last so it dusts over everything it should.
-Each layer is a small function taking the same pen, which
-makes nudging a single element a one-line change.
-
-## Licence
-
-MIT. The full text sits in the accompanying `LICENSE` file.
+Morning window on the left, a quiet shelf of jars and a hanging
+pan on the right, and the baker centre stage behind a wooden
+table. The palette stays warm and small — cream wall, terracotta
+floor, mint enamel — so the amber eye and the flour-dusted crust
+carry the picture. The comedy is in the details: three pale
+scores on the loaf, flour airborne around it, and a rolling pin
+that clearly lost.
